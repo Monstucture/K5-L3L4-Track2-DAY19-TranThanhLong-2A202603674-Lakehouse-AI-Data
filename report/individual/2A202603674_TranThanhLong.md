@@ -4,12 +4,12 @@
 
 ## 1. Thông tin
 
-- Họ và tên:
-- MSSV:
-- Lớp:
+- Họ và tên: Trần Thanh Long
+- MSSV: 2A202603674
+- Lớp: L3 - Track 2
 - Repo bài nộp:
-- Commit được nộp:
-- Python, hệ điều hành và phiên bản dependency thực tế:
+- Commit được nộp: 
+- Python, hệ điều hành và phiên bản dependency thực tế: python3.12.10 , Windows 11
 
 ## 2. Tóm tắt cách làm
 
@@ -21,7 +21,7 @@ Dẫn đến code `../../lab/src/template.py` và log đã tạo trong `../../la
 
 ### M1 — Time Travel và Run Manifest
 
-Ghi hành vi quan sát được, lệnh kiểm tra, commit và đường dẫn log. Giải thích bằng kết quả của bạn: Đọc được 1.5% ở snapshot cũ và 2.0% ở latest; current snapshot vẫn là v2.
+
 
 ### M2 — Direct Path và Catalog
 
