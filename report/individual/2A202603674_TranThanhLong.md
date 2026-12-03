@@ -13,7 +13,14 @@
 
 ## 2. Tóm tắt cách làm
 
-Mô tả cách ghim run manifest, đọc snapshot, xóa logic/vật lý và cập nhật vector theo content hash trong Lab 19. Nêu checkpoint đã hoàn thành và giới hạn của engine JSON/JSONL, embedder bằng hash.
+Lab 19 thực hành quản trị dữ liệu Lakehouse cho AI/RAG trên engine mô phỏng Iceberg cục bộ (`LocalIcebergCatalog`, `../../lab/src/template.py`):
+
+- **M1 (Time Travel & Run Manifest):** Ghim đầy đủ `snapshot_id`, `model_id`, `dimension`, `prompt_version` và `index_version` vào `../../lab/results/run_manifest.json` để đọc lại đúng phiên bản dữ liệu cũ (`1.5%`) mà không cần rollback `current_snapshot`.
+- **M2 (Direct Path & Catalog):** Chặn ghi trực tiếp vào file vật lý (`DirectPathWriteBlockedError`) và bắt buộc ghi qua `LocalIcebergCatalog` với cơ chế kiểm tra phiên bản nguyên tử (`compare_and_swap`).
+- **M3 (Delete-But-Still-There):** Phân tách rõ xóa logic (ẩn khỏi latest nhưng vẫn đọc được ở snapshot cũ), `expire_snapshots` (ngắt truy cập qua catalog) và `remove_orphan_files` (xóa vật lý file không còn tham chiếu).
+- **M4 (Hash-Keyed Incremental Re-Embed):** Dùng khóa `(chunk_hash, model_id, dimension)` để chỉ re-embed phần thay đổi (8 → 2 → 8 lần gọi) và giữ song song vector 64d/128d (18 hàng) khi cutover chiều MRL.
+- **M5 (Partition Pruning) & Stretch S1 (v2→v3):** Áp dụng `bucket(4, depot_id)` + `truncate(2, region)` để cắt tỉa 3/4 file ngay ở tầng manifest; nâng cấp bảng lên format v3 với `_row_id` và sidecar JSON mô phỏng Puffin deletion vector.
+- **Giới hạn mô phỏng:** Engine lưu bảng bằng JSON/JSONL cục bộ thay vì Parquet/Avro phân tán, và `DeterministicMrlEmbedder` sinh vector tất định từ hash thay cho mô hình embedding thực tế.
 
 ## 3. Kết quả và bằng chứng
 
@@ -22,7 +29,7 @@ Dẫn đến code `../../lab/src/template.py` và log đã tạo trong `../../la
 ### M1 — Time Travel và Run Manifest
 
 - Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m1" -v`
-- Log: `[./results/run_manifest.json](../../lab/results/run_manifest.json)
+- Log: [../../lab/results/run_manifest.json](../../lab/results/run_manifest.json)
 - Commit: `8eac9f8c44bede1471ea9bd97596f9a1c1608366`
 
 Thấy lastest_cod_text cập nhật thành 2%. Số lượng chunk của v1 vs v2 như nhau.
@@ -30,7 +37,7 @@ run_manifest.json như 1 hợp đồng tái lập để biết câu trả lời,
 
 ### M2 — Direct Path và Catalog
 
-- Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m1" -v`
+- Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m2" -v`
 - Log:
 ```json
 {
@@ -133,23 +140,35 @@ SIDECAR: logix\policy_v2_to_v3\puffin\dv-714bec75f7-0.json
   ]
 }
 ```
-- Commit: 
-
-
-Nếu làm S1, dẫn log hai test stretch, snapshot 8/7 dòng, row ID và sidecar JSON mô phỏng deletion vector. Điểm +5 ghi riêng ngoài 100 điểm core; nếu bỏ qua, ghi rõ.
+- Commit: `668d2e5e532d020317f6d0f7bba7c96e8a832e29`
 
 ## 4. Quyết định kỹ thuật
 
-Chọn một quyết định ảnh hưởng kết quả, giải thích đầu vào/đầu ra và đánh đổi. Phân biệt khái niệm production với phần engine mô phỏng.
+- **Quyết định:** Trong `reembed_incremental` (`../../lab/src/template.py`), dùng khóa tổng hợp `(chunk_hash, model_id, dimension)` để phát hiện trùng lặp và khởi tạo `output = list(existing_embeddings)` nhằm **append** các hàng vector mới thay vì ghi đè bảng cũ.
+- **Đầu vào / đầu ra:** Đầu vào là danh sách chunk hiện tại (`v1`/`v2`), danh sách embedding hiện có, `model_id` và `dimension` (64 hoặc 128). Đầu ra là danh sách embedding hợp nhất gồm các vector cũ giữ nguyên và các vector mới cho `(chunk_hash, model_id, dimension)` chưa tồn tại (8 → +2 → +8 = 18 hàng, đồng thời có 64d và 128d).
+- **Đánh đổi:** Giữ song song hai thế hệ vector giúp cutover an toàn (truy vấn cũ vẫn chạy trong lúc index mới đang dựng) và tiết kiệm chi phí re-embed các chunk không đổi (chỉ gọi 2 lần khi cập nhật v2), đổi lại tốn thêm dung lượng lưu trữ tạm thời cho đến khi dọn các vector phiên bản cũ.
+- **Phân biệt production vs. engine mô phỏng:**
+  - *Engine mô phỏng trong lab:* Lưu bảng dạng file JSON/JSONL cục bộ (`LocalIcebergCatalog`, `DeterministicMrlEmbedder` sinh vector giả lập từ hash, sidecar JSON `dv-*.json` mô phỏng Puffin Deletion Vector) để minh họa cơ chế bất biến, CAS, time travel và incremental re-embed.
+  - *Production:* Dùng định dạng cột Parquet/Lance, metadata Avro/catalog phân tán (REST/Hive/Nessie), Puffin binary deletion vectors chuẩn Iceberg v3, cùng mô hình embedding thực tế (GPU/API) và vector index (HNSW/IVF) tách biệt.
 
 ## 5. Khó khăn và cách xử lý
 
-Ghi lỗi thực tế, cách tái hiện, sửa đổi và kiểm tra lại.
+- **Vấn đề 1 — Ghi đè mất vector cũ khi cutover chiều MRL (64d → 128d):** Nếu chỉ kiểm tra theo `chunk_id` hoặc không giữ lại `existing_embeddings`, lần chạy 128d sẽ bỏ qua hoặc làm mất các hàng 64d khiến `has_both_dim64_and_dim128` bị sai.
+  - *Xử lý & kiểm tra lại:* Đưa đủ 3 trường `(chunk_hash, model_id, dimension)` vào `seen_keys` và sao chép `existing_embeddings` vào `output` trước khi thêm mới; kiểm tra lại bằng `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m4" -v` (2/2 test M4 pass).
+- **Vấn đề 2 — Nhầm lẫn log giữa các milestone khi tổng hợp báo cáo:** Khi chạy nhiều lần dễ copy nhầm JSON đầu ra của M3 sang M4 hoặc M4 sang M5.
+  - *Xử lý & kiểm tra lại:* Chạy lại từng bộ test riêng (`-k "m4"`, `-k "m5"`, `-k "s1"`) và chạy trực tiếp `run_partition_pruning_drill()` / `run_v2_to_v3_upgrade_drill()` trong `../../lab/src/template.py` để đối chiếu đúng số liệu trước khi đưa vào báo cáo.
 
 ## 6. Tự đánh giá và sử dụng AI
 
-Đối chiếu từng CP với docs/RUBRIC.md, nêu phần chưa đạt. Ghi công cụ AI, mục đích sử dụng và việc bạn đã tự kiểm chứng.
+- **Đối chiếu từng CP với `docs/RUBRIC.md`:**
+  - **CP1 / M1 (25/25):** Hoàn thành `build_run_manifest` và `run_time_travel_proof`; 2 test M1 pass, đọc đúng `1.5%` ở v1 và `2.0%` ở v2 trong khi snapshot hiện tại giữ ở v2.
+  - **CP2 / M2 (10/10):** Hoàn thành `run_direct_vs_catalog_drill`; test M2 pass (`direct_read_count=8`, `direct_write_blocked=true`, `catalog_count_after_write=9`, `catalog_snapshot_advanced=true`).
+  - **CP3 / M3 (25/25):** Hoàn thành `run_delete_but_still_there_drill`; 2 test M3 pass, chứng minh đủ 3 bước: logical delete, `expire_snapshots`, và `remove_orphan_files` xóa sạch file thu hồi.
+  - **CP4 / M4 (25/25):** Hoàn thành `reembed_incremental` và `run_hash_keyed_reembed_drill`; 2 test M4 pass (8, 2, 8 lần gọi; 18 hàng; đồng thời có 64d và 128d).
+  - **CP5 / M5 (15/15):** Hoàn thành `run_partition_pruning_drill`; test M5 pass (`total_files=4`, `files_pruned=3`, `files_scanned=1`, trả đúng `CHUNK-COD-01A`, `CHUNK-COD-01B`).
+  - **Stretch S1 (+5/5):** Hoàn thành `run_v2_to_v3_upgrade_drill`; 2 test stretch pass (snapshot v2=8, v3=7, có `_row_id`, tạo sidecar `dv-*.json`).
+
+  - *Mục đích sử dụng:* Giải thích hành vi của từng milestone (M4, M5, S1) từ kết quả chạy thực tế, đối chiếu tiêu chí `docs/RUBRIC.md` và rà soát phần trình bày báo cáo.
+  - *Tự kiểm chứng:* Tự chạy `python.exe lab/tools/check_frozen.py` (`17/17` match) và `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -v` (`10 passed`), đồng thời đối chiếu từng số liệu JSON với code trong `../../lab/src/template.py`.
 
 ## 7. Tài liệu tham khảo
-
-Liệt kê nguồn và phần tham khảo, hoặc ghi không dùng nguồn ngoài.
