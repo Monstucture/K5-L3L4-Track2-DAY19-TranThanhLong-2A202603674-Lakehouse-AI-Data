@@ -21,11 +21,28 @@ Dẫn đến code `../../lab/src/template.py` và log đã tạo trong `../../la
 
 ### M1 — Time Travel và Run Manifest
 
+- Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m1" -v`
+- Log: `[./results/run_manifest.json](../../lab/results/run_manifest.json)
+- Commit: `8eac9f8c44bede1471ea9bd97596f9a1c1608366`
 
+Thấy lastest_cod_text cập nhật thành 2%. Số lượng chunk của v1 vs v2 như nhau.
+run_manifest.json như 1 hợp đồng tái lập để biết câu trả lời, thời điểm truy vấn của AI từ phiên bản nào. Nên chỉ lưu snapshot chưa đủ cùng một `snapshot_id`, nếu đổi `model_id`, `dimension`, `prompt_version` hoặc `index_version` thì embedding và câu trả lời vẫn có thể khác.
 
 ### M2 — Direct Path và Catalog
 
-Ghi hành vi quan sát được, lệnh kiểm tra, commit và đường dẫn log. Giải thích bằng kết quả của bạn: Direct path đọc 8 dòng và từ chối ghi; catalog ghi được dòng thứ 9, snapshot tiến lên.
+- Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m1" -v`
+- Log:
+``` code
+{
+  "direct_read_count": 8,
+  "direct_write_blocked": true,
+  "catalog_count_after_write": 9,
+  "catalog_snapshot_advanced": true
+}
+```
+- Commit: 
+
+Khi ghi qua `LocalIcebergCatalog`, mỗi lần commit sẽ tạo một file metadata mới bất biến (`v{N+1}.metadata.json`), rồi kiểm tra `expected_version` qua `compare_and_swap` để tráo con trỏ một cách nguyên tử — tránh ghi đè ngầm và tăng `snapshot_id` an toàn
 
 ### M3 — Delete-But-Still-There
 
