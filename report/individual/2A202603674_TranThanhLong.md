@@ -61,7 +61,7 @@ Khi ghi qua `LocalIcebergCatalog`, mỗi lần commit sẽ tạo một file meta
   ]
 }
 ```
-- Commit: 
+- Commit: `14d54600de353f5264262bead7219c0daa028d2f`
 
 1. Tại sao trong M3 phải nạp `CHUNK-RECALL-01` thành 1 commit/file riêng
    - Vì `recall_file` **chỉ chứa duy nhất** `CHUNK-RECALL-01`, nên khi `logical_delete`, manifest của file đó bị bỏ hoàn toàn khỏi snapshot mới → sau `expire_snapshots`, nó lập tức trở thành orphan và bị `remove_orphan_files()` xóa sạch.
@@ -71,7 +71,28 @@ Khi ghi qua `LocalIcebergCatalog`, mỗi lần commit sẽ tạo một file meta
 
 ### M4 — Hash-Keyed Incremental Re-Embed
 
-Ghi hành vi quan sát được, lệnh kiểm tra, commit và đường dẫn log. Giải thích bằng kết quả của bạn: Số lần gọi lần lượt là 8, 2 và 8; tổng 18 hàng vector, đồng thời có 64d và 128d.
+- Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m4" -v`
+- log:
+```code
+{
+  "initial_embed_calls": 8,
+  "incremental_embed_calls": 2,
+  "cutover_dim128_calls": 8,
+  "total_embedding_rows": 18,
+  "has_both_dim64_and_dim128": true
+}
+```
+- Commit: `14d54600de353f5264262bead7219c0daa028d2f`
+- Đường dẫn code/log: chạy từ `../../lab/src/template.py` (`run_hash_keyed_reembed_drill`)
+
+Hàm `reembed_incremental` kiểm tra trùng lặp theo khóa tổng hợp `(chunk_hash, model_id, dimension)` và giữ lại toàn bộ các hàng vector cũ trong `output` thay vì ghi đè:
+
+1. **`initial_embed_calls = 8` (v1 ở 64d):** Bảng embedding ban đầu rỗng, `logix_corpus_v1.json` có 8 chunk nên cả 8 khóa `(chunk_hash, model_id, 64)` đều chưa tồn tại → gọi `embedder.embed(..., dimension=64)` **8 lần**, tạo **8 hàng** vector 64d.
+2. **`incremental_embed_calls = 2` (v2 ở 64d):** `logix_corpus_v2_update.json` có 8 chunk nhưng chỉ **2 chunk đổi nội dung** (`chunk_hash` mới); 6 chunk còn lại giữ nguyên khóa `(chunk_hash, model_id, 64)` nên được bỏ qua → chỉ gọi `embedder.embed` **2 lần**, thêm **2 hàng** 64d.
+3. **`cutover_dim128_calls = 8` (cutover MRL lên 128d):** Chạy lại 8 chunk của `v2` với `dimension=128`. Vì `dimension` nằm trong khóa tổng hợp, cả 8 khóa `dimension=128` đều chưa có → gọi `embedder.embed(..., dimension=128)` **8 lần**, thêm **8 hàng** 128d.
+4. **`total_embedding_rows = 18` & `has_both_dim64_and_dim128 = true`:** Tổng số hàng là `8 (v1, 64d) + 2 (v2 thay đổi, 64d) + 8 (v2, 128d) = 18` hàng, lưu đồng thời cả vector 64d cũ và 128d mới (vector coexistence) để quá trình chuyển đổi chiều/model diễn ra an toàn không làm gián đoạn truy vấn cũ.
+
+
 
 ### M5 — Partition Pruning
 
