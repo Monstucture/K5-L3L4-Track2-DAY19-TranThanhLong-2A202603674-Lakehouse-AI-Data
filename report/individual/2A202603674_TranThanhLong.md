@@ -40,13 +40,34 @@ run_manifest.json như 1 hợp đồng tái lập để biết câu trả lời,
   "catalog_snapshot_advanced": true
 }
 ```
-- Commit: 
+- Commit: `ff84acde6c1e8d504e3f4423f941880d310136fa`
 
 Khi ghi qua `LocalIcebergCatalog`, mỗi lần commit sẽ tạo một file metadata mới bất biến (`v{N+1}.metadata.json`), rồi kiểm tra `expected_version` qua `compare_and_swap` để tráo con trỏ một cách nguyên tử — tránh ghi đè ngầm và tăng `snapshot_id` an toàn
 
 ### M3 — Delete-But-Still-There
 
-Ghi hành vi quan sát được, lệnh kiểm tra, commit và đường dẫn log. Giải thích bằng kết quả của bạn: Sau delete: latest không có chunk, snapshot cũ và file vẫn còn. Sau expire: API qua catalog không đọc snapshot cũ. Sau cleanup: file thu hồi không còn.
+- Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m3" -v`
+- log:
+```code
+{
+  "present_in_latest": false,
+  "present_in_prior_snapshot": true,
+  "physical_file_exists_after_delete": true,
+  "prior_snapshot_readable_after_expire": false,
+  "physical_file_exists_after_expire_before_orphan": true,
+  "physical_file_exists_after_orphan_cleanup": false,
+  "removed_orphan_files": [
+    "data/part-8e780d1174.jsonl"
+  ]
+}
+```
+- Commit: 
+
+1. Tại sao trong M3 phải nạp `CHUNK-RECALL-01` thành 1 commit/file riêng
+   - Vì `recall_file` **chỉ chứa duy nhất** `CHUNK-RECALL-01`, nên khi `logical_delete`, manifest của file đó bị bỏ hoàn toàn khỏi snapshot mới → sau `expire_snapshots`, nó lập tức trở thành orphan và bị `remove_orphan_files()` xóa sạch.
+   - **Nếu `CHUNK-RECALL-01` nằm chung file với các chunk hợp lệ khác:** `logical_delete` chỉ tạo thêm delete file (positional delete ở v2 hoặc Puffin DV ở v3) chứ **không** bỏ tham chiếu tới data file chung đó. Khi ấy, `remove_orphan_files()` **vẫn chưa xóa được byte dữ liệu cũ**, mà phải chạy thêm **compaction** (`rewrite_data_files`) để viết lại file sạch không còn dòng đã xóa, rồi mới expire snapshot cũ.
+2. File metadata cũ vs. file dữ liệu
+   - `remove_orphan_files()` chỉ dọn hai thư mục `data/` và `puffin/`. Các file `metadata/v*.metadata.json` hoặc `snap-*.json` cũ vẫn còn, nhưng chúng chỉ chứa metadata đường dẫn/snapshot, còn **nội dung chunk trong `recall_file` đã bị xóa vĩnh viễn**.
 
 ### M4 — Hash-Keyed Incremental Re-Embed
 
