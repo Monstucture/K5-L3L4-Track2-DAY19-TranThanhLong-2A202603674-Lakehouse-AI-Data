@@ -32,7 +32,7 @@ run_manifest.json như 1 hợp đồng tái lập để biết câu trả lời,
 
 - Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m1" -v`
 - Log:
-``` code
+```json
 {
   "direct_read_count": 8,
   "direct_write_blocked": true,
@@ -48,7 +48,7 @@ Khi ghi qua `LocalIcebergCatalog`, mỗi lần commit sẽ tạo một file meta
 
 - Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m3" -v`
 - log:
-```code
+```json
 {
   "present_in_latest": false,
   "present_in_prior_snapshot": true,
@@ -73,7 +73,7 @@ Khi ghi qua `LocalIcebergCatalog`, mỗi lần commit sẽ tạo một file meta
 
 - Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m4" -v`
 - log:
-```code
+```json
 {
   "initial_embed_calls": 8,
   "incremental_embed_calls": 2,
@@ -83,7 +83,6 @@ Khi ghi qua `LocalIcebergCatalog`, mỗi lần commit sẽ tạo một file meta
 }
 ```
 - Commit: `14d54600de353f5264262bead7219c0daa028d2f`
-- Đường dẫn code/log: chạy từ `../../lab/src/template.py` (`run_hash_keyed_reembed_drill`)
 
 Hàm `reembed_incremental` kiểm tra trùng lặp theo khóa tổng hợp `(chunk_hash, model_id, dimension)` và giữ lại toàn bộ các hàng vector cũ trong `output` thay vì ghi đè:
 
@@ -96,9 +95,46 @@ Hàm `reembed_incremental` kiểm tra trùng lặp theo khóa tổng hợp `(chu
 
 ### M5 — Partition Pruning
 
-Ghi hành vi quan sát được, lệnh kiểm tra, commit và đường dẫn log. Giải thích bằng kết quả của bạn: Plan có 4 file, bỏ qua ít nhất 2 file và trả đúng CHUNK-COD-01A, CHUNK-COD-01B.
+- Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "m5" -v`
+- log:
+```json
+{
+  "format_version_after_upgrade": 3,
+  "v2_snapshot_count": 8,
+  "v3_snapshot_count": 7,
+  "puffin_dv_created": true,
+  "row_ids_present": true
+}
+```
+- Commit: 
+
+1. **Ghi theo phân vùng (`total_files = 4`):** Bảng `logix.policy_chunks_partitioned` dùng `bucket(4, depot_id)` và `truncate(2, region)`. Dữ liệu `logix_corpus_v1.json` được gom theo `depot_id` thành **4 data file** riêng, mỗi file ghi kèm metadata phân vùng trong manifest.
+2. **Cắt tỉa tại manifest (`files_pruned = 3`, `files_scanned = 1`):** Khi gọi `explain_pruning(region_prefix="HN", depot_id="HN-CG")`, engine đối chiếu `depot_buckets` và `region_prefixes` ở tầng manifest nên **bỏ qua 3 file** không khớp mà không cần mở file, chỉ đọc **1 file** phù hợp.
+3. **Kết quả (`matched_chunk_ids`):** Từ 1 file được quét, engine lọc đúng `depot_id == "HN-CG"` và tiền tố vùng `"HN"`, trả về đúng `CHUNK-COD-01A`, `CHUNK-COD-01B`.
 
 ### Stretch S1: v2→v3 (tùy chọn, +5)
+
+- Lệnh kiểm tra: `python.exe lab/tools/test_lab.py lab/tests/autograder/test_lab.py -k "s1" -v` chạy 2 strecht test
+- log:
+```json
+{
+  "format_version_after_upgrade": 3,
+  "v2_snapshot_count": 8,
+  "v3_snapshot_count": 7,
+  "puffin_dv_created": true,
+  "row_ids_present": true
+}
+SIDECAR: logix\policy_v2_to_v3\puffin\dv-714bec75f7-0.json
+{
+  "format": "iceberg-v3-puffin-dv",
+  "referenced_data_file": "data/part-a081ca88ad.jsonl",
+  "deleted_row_ids": [
+    8
+  ]
+}
+```
+- Commit: 
+
 
 Nếu làm S1, dẫn log hai test stretch, snapshot 8/7 dòng, row ID và sidecar JSON mô phỏng deletion vector. Điểm +5 ghi riêng ngoài 100 điểm core; nếu bỏ qua, ghi rõ.
 
